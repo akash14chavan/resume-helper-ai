@@ -2,7 +2,7 @@ import React from 'react';
 import { ResumeAnalysis } from '../types';
 import ReactMarkdown from 'react-markdown';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
-import { CheckCircle, AlertTriangle, TrendingUp, Search, DollarSign, MessageSquare, Award, Briefcase, Wand2, Gauge } from 'lucide-react';
+import { CheckCircle, AlertTriangle, TrendingUp, Search, DollarSign, MessageSquare, Award, Briefcase, Wand2, Gauge, PenTool, Feather } from 'lucide-react';
 
 interface Props {
   data: ResumeAnalysis;
@@ -120,6 +120,42 @@ export const AnalysisView: React.FC<Props> = ({ data, onGenerateTailoredResume, 
               {data.missingSkills.length === 0 && <span className="text-sm text-slate-400 italic">No major skills missing!</span>}
             </div>
           </div>
+
+          {/* Style & Clarity Section (New) */}
+          {data.styleAnalysis && (
+            <div className="bg-white rounded-xl p-6 shadow-sm border border-slate-200">
+               <h3 className="font-semibold text-slate-800 mb-4 flex items-center">
+                <PenTool className="w-4 h-4 text-blue-500 mr-2" />
+                Style & Clarity Audit
+              </h3>
+              
+              <div className="flex items-center gap-4 mb-4 pb-4 border-b border-slate-100">
+                 <div className="flex flex-col items-center p-3 bg-blue-50 rounded-lg min-w-[80px]">
+                    <span className="text-2xl font-bold text-blue-700">{data.styleAnalysis.readabilityScore}</span>
+                    <span className="text-[10px] text-blue-400 uppercase">Readability</span>
+                 </div>
+                 <div className="flex-1">
+                   <div className="flex items-center gap-2 mb-1">
+                     <Feather className="w-3 h-3 text-slate-400" />
+                     <span className="text-xs font-semibold text-slate-500 uppercase">Detected Tone</span>
+                   </div>
+                   <p className="text-sm font-medium text-slate-800">{data.styleAnalysis.tone}</p>
+                 </div>
+              </div>
+
+              <div className="space-y-2">
+                 <p className="text-xs font-semibold text-slate-500 uppercase mb-1">Suggested Improvements</p>
+                 <ul className="space-y-2">
+                   {data.styleAnalysis.improvements.map((item, i) => (
+                     <li key={i} className="text-sm text-slate-600 flex items-start">
+                        <span className="w-1.5 h-1.5 rounded-full bg-blue-300 mt-1.5 mr-2 flex-shrink-0"></span>
+                        {item}
+                     </li>
+                   ))}
+                 </ul>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Market Insights (The Search Agent Output) */}

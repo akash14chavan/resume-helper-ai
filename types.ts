@@ -21,6 +21,11 @@ export interface ResumeAnalysis {
     experienceImprovements: string[];
   };
   tailoredContent?: string; // Markdown of the rewritten resume
+  styleAnalysis?: {
+    readabilityScore: number;
+    tone: string;
+    improvements: string[];
+  };
 }
 
 export interface AgentStatus {
@@ -33,5 +38,6 @@ export enum AgentType {
   ANALYST = 'Match Analyst',
   RESEARCHER = 'Market Researcher',
   WRITER = 'Resume Architect',
-  MEMORY = 'Memory Bank'
+  MEMORY = 'Memory Bank',
+  EDITOR = 'Style Editor'
 }

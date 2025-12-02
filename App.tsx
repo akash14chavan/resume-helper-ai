@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { processApplication, runWriterAgent, fileToBase64 } from './services/gemini';
+import { processApplication, runIterativeWriterLoop, fileToBase64 } from './services/gemini';
 import { saveAnalysis, getHistory, clearHistory } from './services/storage';
 import { ResumeAnalysis, AgentStatus } from './types';
 import { MemorySidebar } from './components/MemorySidebar';
@@ -16,6 +16,7 @@ const App: React.FC = () => {
   
   const [isProcessing, setIsProcessing] = useState(false);
   const [isGeneratingResume, setIsGeneratingResume] = useState(false);
+  const [generationStatus, setGenerationStatus] = useState("Initializing...");
   const [showTailoredModal, setShowTailoredModal] = useState(false);
   
   const [statusMessage, setStatusMessage] = useState('');
@@ -61,6 +62,8 @@ const App: React.FC = () => {
     if (!currentAnalysis || !file || !jobDescription) return;
 
     setIsGeneratingResume(true);
+    setGenerationStatus("Initializing Writer Agent...");
+
     try {
       // If we already have it in memory, just show it
       if (currentAnalysis.tailoredContent) {
@@ -69,9 +72,14 @@ const App: React.FC = () => {
         return;
       }
 
-      // Otherwise, call the agent
+      // Otherwise, call the iterative loop agent
       const base64 = await fileToBase64(file);
-      const tailoredContent = await runWriterAgent(base64, jobDescription);
+      
+      const tailoredContent = await runIterativeWriterLoop(
+        base64, 
+        jobDescription,
+        (msg) => setGenerationStatus(msg)
+      );
       
       // Update local state and storage
       const updatedAnalysis = { ...currentAnalysis, tailoredContent };
@@ -264,6 +272,20 @@ const App: React.FC = () => {
 
         </main>
       </div>
+
+      {/* Generating Overlay (Loop Agent) */}
+      {isGeneratingResume && !showTailoredModal && (
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/60 backdrop-blur-sm">
+           <div className="bg-white p-6 rounded-xl shadow-xl max-w-sm w-full text-center">
+             <div className="mx-auto w-12 h-12 border-4 border-indigo-100 border-t-indigo-600 rounded-full animate-spin mb-4"></div>
+             <h3 className="font-bold text-slate-800 mb-1">Tailoring Resume</h3>
+             <p className="text-sm text-slate-500 animate-pulse">{generationStatus}</p>
+             <div className="mt-4 text-xs text-slate-400">
+               Iteratively refining against job criteria...
+             </div>
+           </div>
+        </div>
+      )}
 
       {/* Modal for Tailored Resume */}
       {showTailoredModal && currentAnalysis?.tailoredContent && (

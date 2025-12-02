@@ -46,6 +46,29 @@ const analysisSchema: Schema = {
   required: ["jobTitle", "companyName", "overallScore", "hiringProbability", "skillsFound", "missingSkills", "pros", "cons", "summary", "recommendations"]
 };
 
+const styleSchema: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    readabilityScore: { type: Type.NUMBER, description: "Score 0-100 based on clarity and impact. 100 is perfect." },
+    tone: { type: Type.STRING, description: "A short descriptor of the writing tone (e.g. 'Passive', 'Action-Oriented', 'Academic')." },
+    improvements: { 
+      type: Type.ARRAY, 
+      items: { type: Type.STRING }, 
+      description: "3-5 specific bullet points on how to improve wording, remove clutter, or use active voice." 
+    }
+  },
+  required: ["readabilityScore", "tone", "improvements"]
+};
+
+const critiqueSchema: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    score: { type: Type.NUMBER, description: "The match score (0-100) against the JD." },
+    feedback: { type: Type.STRING, description: "Specific instructions on what to change to increase the score." }
+  },
+  required: ["score", "feedback"]
+};
+
 // --- Agent Functions ---
 
 /**
@@ -90,6 +113,49 @@ async function runAnalystAgent(base64Pdf: string, jobDescription: string) {
 }
 
 /**
+ * Agent 1.5: The Style Editor (Parallel Agent)
+ * Analyzes writing style, voice, and brevity.
+ */
+async function runStyleEditorAgent(base64Pdf: string) {
+  const model = "gemini-2.5-flash";
+  
+  const systemInstruction = `
+    You are a meticulous Executive Editor. Your job is to audit the writing style of resumes.
+    Focus on:
+    1. Active vs Passive voice (Active is better).
+    2. Conciseness (Eliminating fluff).
+    3. Impact (Using strong action verbs).
+    4. Readability (Avoid dense blocks of text).
+  `;
+
+  const prompt = `
+    Audit the writing style of this resume. 
+    Provide a readability score (0-100), identify the overall tone, and list 3-5 specific, actionable improvements to make the writing punchier and more professional.
+  `;
+
+  try {
+    const response = await ai.models.generateContent({
+      model,
+      contents: {
+        parts: [
+          { inlineData: { mimeType: 'application/pdf', data: base64Pdf } },
+          { text: prompt }
+        ]
+      },
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema: styleSchema
+      }
+    });
+    return response;
+  } catch (error) {
+    console.warn("Style Editor Agent failed", error);
+    return null;
+  }
+}
+
+/**
  * Agent 2: The Researcher
  * Uses Google Search to find salary info and interview questions.
  */
@@ -116,10 +182,9 @@ async function runResearcherAgent(jobTitle: string) {
 }
 
 /**
- * Agent 3: The Writer
- * Rewrites the resume content to better match the JD.
+ * Agent 3: The Writer (Initial Draft)
  */
-export async function runWriterAgent(base64Pdf: string, jobDescription: string) {
+async function runWriterAgent(base64Pdf: string, jobDescription: string) {
   const model = "gemini-2.5-flash";
   
   const systemInstruction = `
@@ -158,6 +223,118 @@ export async function runWriterAgent(base64Pdf: string, jobDescription: string) 
   }
 }
 
+/**
+ * Agent 3b: The Critic (Loop Validator)
+ * Evaluates the text draft against the JD.
+ */
+async function runWriterCritic(currentResumeText: string, jobDescription: string) {
+  const model = "gemini-2.5-flash";
+
+  const prompt = `
+    Act as a strict Hiring Manager.
+    Compare this generated resume text against the Job Description below.
+    Give it a score (0-100) based on how perfectly it matches the requirements and keywords.
+    Provide concise feedback on what is still missing or weak.
+
+    --- JOB DESCRIPTION ---
+    ${jobDescription}
+
+    --- RESUME DRAFT ---
+    ${currentResumeText}
+  `;
+
+  const response = await ai.models.generateContent({
+    model,
+    contents: prompt,
+    config: {
+      responseMimeType: "application/json",
+      responseSchema: critiqueSchema
+    }
+  });
+
+  return JSON.parse(response.text || "{\"score\": 0, \"feedback\": \"Failed\"}");
+}
+
+/**
+ * Agent 3c: The Refiner (Loop Corrector)
+ * Fixes the draft based on feedback.
+ */
+async function runRefinerAgent(currentResumeText: string, jobDescription: string, feedback: string) {
+  const model = "gemini-2.5-flash";
+
+  const systemInstruction = `
+    You are an expert Resume Editor. You will receive a draft resume, a target job description, and specific critique feedback.
+    Rewrite the resume to address the feedback and increase the match score.
+    Maintain Markdown format.
+  `;
+
+  const prompt = `
+    --- JOB DESCRIPTION ---
+    ${jobDescription}
+
+    --- CURRENT DRAFT ---
+    ${currentResumeText}
+
+    --- CRITICAL FEEDBACK ---
+    ${feedback}
+
+    Task: Rewrite the draft to address the feedback. Optimize keywords.
+  `;
+
+  const response = await ai.models.generateContent({
+    model,
+    contents: prompt,
+    config: { systemInstruction }
+  });
+
+  return response.text;
+}
+
+/**
+ * Agent 3 Loop Controller
+ * Orchestrates the Writer -> Critic -> Refiner loop.
+ */
+export async function runIterativeWriterLoop(
+  base64Pdf: string, 
+  jobDescription: string, 
+  onStatusUpdate: (msg: string) => void
+) {
+  const TARGET_SCORE = 80;
+  const MAX_RETRIES = 2; // Initial + 2 retries = 3 total passes
+
+  // Pass 1: Initial Draft
+  onStatusUpdate("Agent: Writer (Drafting V1)...");
+  let currentDraft = await runWriterAgent(base64Pdf, jobDescription);
+
+  if (!currentDraft) throw new Error("Failed to generate initial draft");
+
+  let loops = 0;
+
+  while (loops < MAX_RETRIES) {
+    // Pass 2: Critique
+    onStatusUpdate(`Agent: Critic (Evaluating Draft ${loops + 1})...`);
+    const critique = await runWriterCritic(currentDraft, jobDescription);
+
+    console.log(`Loop ${loops + 1}: Score ${critique.score}`);
+
+    if (critique.score >= TARGET_SCORE) {
+      onStatusUpdate(`Success! Reached ${critique.score}% match.`);
+      return currentDraft;
+    }
+
+    // Pass 3: Refine
+    onStatusUpdate(`Agent: Refiner (Improving score from ${critique.score}%)...`);
+    currentDraft = await runRefinerAgent(currentDraft, jobDescription, critique.feedback);
+    
+    if (!currentDraft) throw new Error("Refiner failed to produce text");
+
+    loops++;
+  }
+
+  return currentDraft;
+}
+
+
 // --- Orchestrator ---
 
 export async function processApplication(
@@ -170,13 +347,18 @@ export async function processApplication(
   onStatusUpdate("Reading document...");
   const base64Pdf = await fileToBase64(file);
 
-  // 2. Parallel Execution: Start Analyst immediately
-  onStatusUpdate("Analyst Agent: Grading resume & identifying gaps...");
+  // 2. Parallel Execution: Start Analyst and Style Editor
+  onStatusUpdate("Deploying parallel agents: Analyst (Grading) & Editor (Style Audit)...");
   
-  const analystResponse = await runAnalystAgent(base64Pdf, jobDescription);
+  const [analystResponse, styleResponse] = await Promise.all([
+    runAnalystAgent(base64Pdf, jobDescription),
+    runStyleEditorAgent(base64Pdf)
+  ]);
+  
   const analysisData = JSON.parse(analystResponse.text || "{}");
+  const styleData = styleResponse ? JSON.parse(styleResponse.text || "{}") : undefined;
   
-  // 3. Conditional / Sequential: Now run Researcher
+  // 3. Conditional / Sequential: Now run Researcher based on Analyst output
   let salaryInsights = { range: "Not available", source: "N/A" };
   let interviewQuestions: string[] = [];
 
@@ -229,6 +411,7 @@ export async function processApplication(
     id: crypto.randomUUID(),
     timestamp: Date.now(),
     ...analysisData,
+    styleAnalysis: styleData, // Add style data to final result
     salaryInsights,
     interviewQuestions
   };
