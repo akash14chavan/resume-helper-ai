@@ -1,0 +1,5 @@
+{
+  "name": "ResumeAI Architect",
+  "description": "An intelligent multi-agent system that analyzes resumes against job descriptions, providing detailed grading, market insights, and iterative improvements using Gemini 2.5.",
+  "requestFramePermissions": []
+}
