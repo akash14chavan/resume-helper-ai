@@ -21,6 +21,7 @@ export interface ResumeAnalysis {
     experienceImprovements: string[];
   };
   tailoredContent?: string; // Markdown of the rewritten resume
+  tailoredScore?: number; // Score of the tailored resume
   styleAnalysis?: {
     readabilityScore: number;
     tone: string;

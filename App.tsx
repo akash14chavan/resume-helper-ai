@@ -75,14 +75,19 @@ const App: React.FC = () => {
       // Otherwise, call the iterative loop agent
       const base64 = await fileToBase64(file);
       
-      const tailoredContent = await runIterativeWriterLoop(
+      const { content, score } = await runIterativeWriterLoop(
         base64, 
         jobDescription,
         (msg) => setGenerationStatus(msg)
       );
       
       // Update local state and storage
-      const updatedAnalysis = { ...currentAnalysis, tailoredContent };
+      const updatedAnalysis: ResumeAnalysis = { 
+        ...currentAnalysis, 
+        tailoredContent: content,
+        tailoredScore: score
+      };
+      
       setCurrentAnalysis(updatedAnalysis);
       saveAnalysis(updatedAnalysis); // Updates the record in storage
       setHistory(getHistory());
@@ -291,6 +296,7 @@ const App: React.FC = () => {
       {showTailoredModal && currentAnalysis?.tailoredContent && (
         <TailoredResumeModal 
           content={currentAnalysis.tailoredContent} 
+          score={currentAnalysis.tailoredScore}
           onClose={() => setShowTailoredModal(false)} 
         />
       )}

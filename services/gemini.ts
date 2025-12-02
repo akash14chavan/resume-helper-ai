@@ -293,45 +293,56 @@ async function runRefinerAgent(currentResumeText: string, jobDescription: string
 /**
  * Agent 3 Loop Controller
  * Orchestrates the Writer -> Critic -> Refiner loop.
+ * Guarantees a return of { content, score }.
  */
 export async function runIterativeWriterLoop(
   base64Pdf: string, 
   jobDescription: string, 
   onStatusUpdate: (msg: string) => void
-) {
+): Promise<{ content: string; score: number }> {
   const TARGET_SCORE = 80;
-  const MAX_RETRIES = 2; // Initial + 2 retries = 3 total passes
-
+  
   // Pass 1: Initial Draft
   onStatusUpdate("Agent: Writer (Drafting V1)...");
   let currentDraft = await runWriterAgent(base64Pdf, jobDescription);
+  let currentScore = 0;
 
   if (!currentDraft) throw new Error("Failed to generate initial draft");
 
-  let loops = 0;
+  // We allow up to 3 evaluations (V1, V2, V3)
+  const MAX_EVALUATIONS = 3; 
 
-  while (loops < MAX_RETRIES) {
-    // Pass 2: Critique
-    onStatusUpdate(`Agent: Critic (Evaluating Draft ${loops + 1})...`);
+  for (let i = 0; i < MAX_EVALUATIONS; i++) {
+    // Evaluation Step
+    onStatusUpdate(`Agent: Critic (Evaluating Draft ${i + 1})...`);
     const critique = await runWriterCritic(currentDraft, jobDescription);
+    currentScore = critique.score;
+    
+    console.log(`Evaluation ${i + 1}: Score ${currentScore}`);
 
-    console.log(`Loop ${loops + 1}: Score ${critique.score}`);
-
-    if (critique.score >= TARGET_SCORE) {
-      onStatusUpdate(`Success! Reached ${critique.score}% match.`);
-      return currentDraft;
+    // Check success condition
+    if (currentScore >= TARGET_SCORE) {
+      onStatusUpdate(`Success! Reached ${currentScore}% match.`);
+      return { content: currentDraft, score: currentScore };
     }
 
-    // Pass 3: Refine
-    onStatusUpdate(`Agent: Refiner (Improving score from ${critique.score}%)...`);
-    currentDraft = await runRefinerAgent(currentDraft, jobDescription, critique.feedback);
-    
-    if (!currentDraft) throw new Error("Refiner failed to produce text");
-
-    loops++;
+    // If we haven't reached the max evaluations yet, Refine it.
+    // If i == MAX_EVALUATIONS - 1, we just finished our last check, so we stop.
+    if (i < MAX_EVALUATIONS - 1) {
+       onStatusUpdate(`Agent: Refiner (Improving score from ${currentScore}%)...`);
+       const refinedDraft = await runRefinerAgent(currentDraft, jobDescription, critique.feedback);
+       if (refinedDraft) {
+         currentDraft = refinedDraft;
+       } else {
+         throw new Error("Refiner failed to produce text");
+       }
+    } else {
+       // Loop finished without reaching target
+       onStatusUpdate(`Optimization complete. Final Score: ${currentScore}%`);
+    }
   }
 
-  return currentDraft;
+  return { content: currentDraft, score: currentScore };
 }
 
 
